@@ -471,29 +471,39 @@ function DistanceTool({ spots }: { spots: Spot[] }) {
           ) : loading ? (
             <p className="py-2 text-center text-xs text-gray-400">計算中…</p>
           ) : result ? (
-            <div className="rounded-md bg-gray-50 p-3 text-center">
+            <div className="overflow-hidden rounded-md border border-line">
               {result.ok ? (
-                <>
-                  <p className="text-2xl font-bold text-navy">{result.duration_text}</p>
-                  <p className="mt-0.5 text-sm text-gray-500">
-                    移動距離 {result.distance_text}
-                    <span className="ml-2 text-gray-400">（直線 {result.straight_km}km）</span>
-                  </p>
-                </>
+                <div className="flex items-stretch border-l-4 border-brand bg-gray-50">
+                  <div className="flex-1 px-4 py-3">
+                    <p className="text-[11px] font-bold tracking-wide text-gray-500">所要時間</p>
+                    <p className="tnum text-[28px] font-extrabold leading-none text-navy">
+                      {result.duration_text}
+                    </p>
+                  </div>
+                  <div className="flex flex-col justify-center border-l border-line px-4 py-3 text-right">
+                    <p className="text-[11px] font-bold text-gray-500">距離</p>
+                    <p className="tnum text-base font-bold text-gray-900">{result.distance_text}</p>
+                    <p className="tnum text-[11px] text-gray-400">直線 {result.straight_km}km</p>
+                  </div>
+                </div>
               ) : (
-                <>
-                  <p className="text-xl font-bold text-navy">直線 {result.straight_km}km</p>
-                  <p className="mt-0.5 text-[11px] text-gray-400">
+                <div className="border-l-4 border-gray-300 bg-gray-50 px-4 py-3">
+                  <p className="text-[11px] font-bold text-gray-500">直線距離</p>
+                  <p className="tnum text-[28px] font-extrabold leading-none text-navy">
+                    {result.straight_km}
+                    <span className="ml-1 text-lg font-bold">km</span>
+                  </p>
+                  <p className="mt-1 text-[11px] text-gray-400">
                     経路の移動時間は下のボタンから確認できます
                   </p>
-                </>
+                </div>
               )}
               {dirUrl && (
                 <a
                   href={dirUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline"
+                  className="flex items-center justify-center gap-1.5 border-t border-line bg-white py-2.5 text-xs font-bold text-brand hover:bg-rose-50"
                 >
                   <ExternalLink className="size-3.5" />
                   Googleマップで経路を見る
