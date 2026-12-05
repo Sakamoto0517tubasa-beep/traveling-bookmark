@@ -364,37 +364,69 @@ function TripView() {
   );
 }
 
-// ---- 2地点の距離・移動時間 ----
-const DIST_MODES: { key: string; label: string; travel: string }[] = [
-  { key: "driving", label: "🚗 車", travel: "driving" },
-  { key: "transit", label: "🚆 電車・バス", travel: "transit" },
-  { key: "walking", label: "🚶 徒歩", travel: "walking" },
+// ---- 移動時間を調べる ----
+const DIST_MODES: { key: string; label: string }[] = [
+  { key: "driving", label: "🚗 車" },
+  { key: "transit", label: "🚆 電車・バス" },
+  { key: "walking", label: "🚶 徒歩" },
 ];
+const CURRENT = "__current__";
 
 function DistanceTool({ spots }: { spots: Spot[] }) {
   const pts = spots.filter((s) => s.lat != null && s.lng != null);
   const [open, setOpen] = useState(false);
-  const [fromId, setFromId] = useState("");
+  const [fromId, setFromId] = useState(CURRENT);
   const [toId, setToId] = useState("");
   const [mode, setMode] = useState("driving");
   const [result, setResult] = useState<DistanceResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [currentPos, setCurrentPos] = useState<{ lat: number; lng: number } | null>(null);
+  const [geoStatus, setGeoStatus] = useState<"idle" | "loading" | "error">("idle");
 
-  const from = pts.find((s) => s.id === fromId);
-  const to = pts.find((s) => s.id === toId);
+  const needCurrent = fromId === CURRENT || toId === CURRENT;
+
+  // 現在地の取得（必要なときだけ）
+  useEffect(() => {
+    if (!needCurrent || currentPos || geoStatus === "loading") return;
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setGeoStatus("error");
+      return;
+    }
+    setGeoStatus("loading");
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        setCurrentPos({ lat: p.coords.latitude, lng: p.coords.longitude });
+        setGeoStatus("idle");
+      },
+      () => setGeoStatus("error"),
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  }, [needCurrent, currentPos, geoStatus]);
+
+  function coordOf(value: string): { lat: number; lng: number; name: string } | null {
+    if (value === CURRENT) {
+      return currentPos ? { ...currentPos, name: "現在地" } : null;
+    }
+    const s = pts.find((p) => p.id === value);
+    return s && s.lat != null && s.lng != null ? { lat: s.lat, lng: s.lng, name: s.name } : null;
+  }
+
+  const o = coordOf(fromId);
+  const d = coordOf(toId);
+  const sameSel = !!fromId && fromId === toId;
 
   useEffect(() => {
-    if (!from || !to || from.id === to.id) {
+    if (!o || !d || sameSel) {
       setResult(null);
       return;
     }
     let active = true;
     setLoading(true);
-    const url = `/api/distance?o=${from.lat},${from.lng}&d=${to.lat},${to.lng}&mode=${mode}`;
+    const url = `/api/distance?o=${o.lat},${o.lng}&d=${d.lat},${d.lng}&mode=${mode}`;
     fetch(url)
       .then((r) => r.json())
-      .then((d: DistanceResult) => {
-        if (active) setResult(d);
+      .then((j: DistanceResult) => {
+        if (active) setResult(j);
       })
       .catch(() => {
         if (active) setResult(null);
@@ -405,16 +437,22 @@ function DistanceTool({ spots }: { spots: Spot[] }) {
     return () => {
       active = false;
     };
-  }, [from, to, mode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromId, toId, mode, currentPos]);
 
-  if (pts.length < 2) return null;
+  if (pts.length < 1) return null;
 
   const dirUrl =
-    from && to
-      ? `https://www.google.com/maps/dir/?api=1&origin=${from.lat},${from.lng}&destination=${to.lat},${to.lng}&travelmode=${mode}`
+    o && d
+      ? `https://www.google.com/maps/dir/?api=1&origin=${o.lat},${o.lng}&destination=${d.lat},${d.lng}&travelmode=${mode}`
       : null;
 
   const sel = "w-full rounded-md border border-line bg-gray-50 px-2 py-2 text-sm outline-none focus:border-brand";
+  const spotOptions = pts.map((s) => (
+    <option key={s.id} value={s.id}>
+      {s.name}
+    </option>
+  ));
 
   return (
     <div className="border-b border-line bg-white px-4 py-3">
@@ -423,7 +461,8 @@ function DistanceTool({ spots }: { spots: Spot[] }) {
         className="flex w-full items-center justify-between text-sm font-bold text-gray-700"
       >
         <span className="flex items-center gap-1.5">
-          <Navigation className="size-4 text-brand" />2地点の距離・移動時間
+          <Navigation className="size-4 text-brand" />
+          移動時間を調べる
         </span>
         {open ? <ChevronUp className="size-4 text-gray-400" /> : <ChevronDown className="size-4 text-gray-400" />}
       </button>
@@ -432,21 +471,15 @@ function DistanceTool({ spots }: { spots: Spot[] }) {
         <div className="mt-3 space-y-3">
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
             <select value={fromId} onChange={(e) => setFromId(e.target.value)} className={sel}>
-              <option value="">目的地1</option>
-              {pts.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
+              <option value="">出発地</option>
+              <option value={CURRENT}>📍 現在地</option>
+              {spotOptions}
             </select>
             <span className="text-gray-400">→</span>
             <select value={toId} onChange={(e) => setToId(e.target.value)} className={sel}>
-              <option value="">目的地2</option>
-              {pts.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
+              <option value="">目的地</option>
+              <option value={CURRENT}>📍 現在地</option>
+              {spotOptions}
             </select>
           </div>
 
@@ -464,37 +497,34 @@ function DistanceTool({ spots }: { spots: Spot[] }) {
             ))}
           </div>
 
-          {!from || !to ? (
-            <p className="py-2 text-center text-xs text-gray-400">2つの目的地を選んでください</p>
-          ) : from.id === to.id ? (
-            <p className="py-2 text-center text-xs text-gray-400">別々の目的地を選んでください</p>
+          {needCurrent && geoStatus === "error" && !currentPos ? (
+            <p className="py-2 text-center text-xs text-rose-500">
+              現在地を取得できませんでした。位置情報の利用を許可してください。
+            </p>
+          ) : needCurrent && !currentPos ? (
+            <p className="py-2 text-center text-xs text-gray-400">現在地を取得中…</p>
+          ) : !o || !d ? (
+            <p className="py-2 text-center text-xs text-gray-400">出発地と目的地を選んでください</p>
+          ) : sameSel ? (
+            <p className="py-2 text-center text-xs text-gray-400">別々の場所を選んでください</p>
           ) : loading ? (
             <p className="py-2 text-center text-xs text-gray-400">計算中…</p>
           ) : result ? (
             <div className="overflow-hidden rounded-md border border-line">
               {result.ok ? (
-                <div className="flex items-stretch border-l-4 border-brand bg-gray-50">
-                  <div className="flex-1 px-4 py-3">
-                    <p className="text-[11px] font-bold tracking-wide text-gray-500">所要時間</p>
-                    <p className="tnum text-[28px] font-extrabold leading-none text-navy">
-                      {result.duration_text}
-                    </p>
-                  </div>
-                  <div className="flex flex-col justify-center border-l border-line px-4 py-3 text-right">
-                    <p className="text-[11px] font-bold text-gray-500">距離</p>
-                    <p className="tnum text-base font-bold text-gray-900">{result.distance_text}</p>
-                    <p className="tnum text-[11px] text-gray-400">直線 {result.straight_km}km</p>
-                  </div>
+                <div className="border-l-4 border-brand bg-gray-50 px-4 py-3">
+                  <p className="text-[11px] font-bold tracking-wide text-gray-500">
+                    所要時間（{o.name} → {d.name}）
+                  </p>
+                  <p className="tnum text-[28px] font-extrabold leading-none text-navy">
+                    {result.duration_text}
+                  </p>
                 </div>
               ) : (
                 <div className="border-l-4 border-gray-300 bg-gray-50 px-4 py-3">
-                  <p className="text-[11px] font-bold text-gray-500">直線距離</p>
-                  <p className="tnum text-[28px] font-extrabold leading-none text-navy">
-                    {result.straight_km}
-                    <span className="ml-1 text-lg font-bold">km</span>
-                  </p>
+                  <p className="text-sm font-bold text-gray-600">ルートが見つかりませんでした</p>
                   <p className="mt-1 text-[11px] text-gray-400">
-                    経路の移動時間は下のボタンから確認できます
+                    別の移動手段を選ぶか、下のボタンで確認してください
                   </p>
                 </div>
               )}
