@@ -19,6 +19,8 @@ import {
   Navigation,
   Globe,
   Heart,
+  ChevronUp,
+  ChevronDown,
 } from "lucide-react";
 import { hasSupabase } from "@/lib/supabase";
 import {
@@ -546,6 +548,28 @@ function PlanTab({ trip, spots }: { trip: Trip; spots: Spot[] }) {
     setItems((prev) => prev.filter((it) => it.id !== id));
   }
 
+  // 予定の並べ替え（同じ日の中で上下に動かす）
+  async function moveItem(day: number, id: string, dir: -1 | 1) {
+    const list = items
+      .filter((it) => it.day === day)
+      .sort((a, b) => a.order_index - b.order_index || a.created_at.localeCompare(b.created_at));
+    const idx = list.findIndex((it) => it.id === id);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= list.length) return;
+    const reordered = [...list];
+    [reordered[idx], reordered[target]] = [reordered[target], reordered[idx]];
+    const updates = reordered
+      .map((it, i) => ({ id: it.id, order: i }))
+      .filter((u, i) => reordered[i].order_index !== u.order);
+    setItems((prev) =>
+      prev.map((it) => {
+        const u = updates.find((x) => x.id === it.id);
+        return u ? { ...it, order_index: u.order } : it;
+      }),
+    );
+    await Promise.all(updates.map((u) => updateSchedule(u.id, { order_index: u.order })));
+  }
+
   if (loading) return <p className="py-16 text-center text-sm text-gray-400">読み込み中…</p>;
 
   const firstSpot = spots.find((s) => s.lat != null && s.lng != null);
@@ -576,8 +600,16 @@ function PlanTab({ trip, spots }: { trip: Trip; spots: Spot[] }) {
                 <p className="py-2 text-center text-xs text-gray-400">まだ予定がありません。下から追加できます</p>
               ) : (
                 <ul className="space-y-2">
-                  {list.map((it) => (
-                    <ScheduleRow key={it.id} item={it} onPatch={patchItem} onRemove={removeItem} />
+                  {list.map((it, i) => (
+                    <ScheduleRow
+                      key={it.id}
+                      item={it}
+                      onPatch={patchItem}
+                      onRemove={removeItem}
+                      onMove={(dir) => moveItem(d, it.id, dir)}
+                      isFirst={i === 0}
+                      isLast={i === list.length - 1}
+                    />
                   ))}
                 </ul>
               )}
@@ -613,16 +645,41 @@ function ScheduleRow({
   item,
   onPatch,
   onRemove,
+  onMove,
+  isFirst,
+  isLast,
 }: {
   item: ScheduleItem;
   onPatch: (id: string, patch: { time?: string | null; label?: string }) => void;
   onRemove: (id: string) => void;
+  onMove: (dir: -1 | 1) => void;
+  isFirst: boolean;
+  isLast: boolean;
 }) {
   const [time, setTime] = useState(item.time ?? "");
   const [label, setLabel] = useState(item.label);
   return (
     <li className="flex items-start gap-2">
-      <span className="mt-3 size-1.5 shrink-0 rounded-full bg-brand" />
+      <div className="mt-0.5 flex shrink-0 flex-col">
+        <button
+          onClick={() => onMove(-1)}
+          disabled={isFirst}
+          className="text-gray-300 enabled:hover:text-brand disabled:opacity-25"
+          title="上へ"
+          aria-label="上へ移動"
+        >
+          <ChevronUp className="size-4" />
+        </button>
+        <button
+          onClick={() => onMove(1)}
+          disabled={isLast}
+          className="-mt-1 text-gray-300 enabled:hover:text-brand disabled:opacity-25"
+          title="下へ"
+          aria-label="下へ移動"
+        >
+          <ChevronDown className="size-4" />
+        </button>
+      </div>
       <input
         value={time}
         onChange={(e) => setTime(e.target.value)}
