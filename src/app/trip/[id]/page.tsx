@@ -47,6 +47,7 @@ import {
   deleteTripPacking,
 } from "@/lib/db";
 import type { Trip, Spot, Expense, DayPlan, ScheduleItem, LinkItem, TripPackingItem } from "@/lib/types";
+import type { DistanceResult } from "@/app/api/distance/route";
 import { CATEGORY_META } from "@/lib/types";
 import { toYen, formatYen, formatLocal } from "@/lib/currency";
 import { countryCodeFromAddress, flagUrl } from "@/lib/countries";
@@ -250,6 +251,7 @@ function TripView() {
               </p>
             </div>
           )}
+          <DistanceTool spots={spots} />
           <section className="p-4">
             <div className="mb-1 flex items-center justify-between">
               <h2 className="text-sm font-bold text-gray-500">スポット（{spots.length}）</h2>
@@ -359,6 +361,149 @@ function TripView() {
 
       {showAdd && <AddSpotModal tripId={id} onClose={() => setShowAdd(false)} onAdded={load} />}
     </main>
+  );
+}
+
+// ---- 2地点の距離・移動時間 ----
+const DIST_MODES: { key: string; label: string; travel: string }[] = [
+  { key: "driving", label: "🚗 車", travel: "driving" },
+  { key: "transit", label: "🚆 電車・バス", travel: "transit" },
+  { key: "walking", label: "🚶 徒歩", travel: "walking" },
+];
+
+function DistanceTool({ spots }: { spots: Spot[] }) {
+  const pts = spots.filter((s) => s.lat != null && s.lng != null);
+  const [open, setOpen] = useState(false);
+  const [fromId, setFromId] = useState("");
+  const [toId, setToId] = useState("");
+  const [mode, setMode] = useState("driving");
+  const [result, setResult] = useState<DistanceResult | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const from = pts.find((s) => s.id === fromId);
+  const to = pts.find((s) => s.id === toId);
+
+  useEffect(() => {
+    if (!from || !to || from.id === to.id) {
+      setResult(null);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    const url = `/api/distance?o=${from.lat},${from.lng}&d=${to.lat},${to.lng}&mode=${mode}`;
+    fetch(url)
+      .then((r) => r.json())
+      .then((d: DistanceResult) => {
+        if (active) setResult(d);
+      })
+      .catch(() => {
+        if (active) setResult(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [from, to, mode]);
+
+  if (pts.length < 2) return null;
+
+  const dirUrl =
+    from && to
+      ? `https://www.google.com/maps/dir/?api=1&origin=${from.lat},${from.lng}&destination=${to.lat},${to.lng}&travelmode=${mode}`
+      : null;
+
+  const sel = "w-full rounded-md border border-line bg-gray-50 px-2 py-2 text-sm outline-none focus:border-brand";
+
+  return (
+    <div className="border-b border-line bg-white px-4 py-3">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between text-sm font-bold text-gray-700"
+      >
+        <span className="flex items-center gap-1.5">
+          <Navigation className="size-4 text-brand" />2地点の距離・移動時間
+        </span>
+        {open ? <ChevronUp className="size-4 text-gray-400" /> : <ChevronDown className="size-4 text-gray-400" />}
+      </button>
+
+      {open && (
+        <div className="mt-3 space-y-3">
+          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+            <select value={fromId} onChange={(e) => setFromId(e.target.value)} className={sel}>
+              <option value="">目的地1</option>
+              {pts.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <span className="text-gray-400">→</span>
+            <select value={toId} onChange={(e) => setToId(e.target.value)} className={sel}>
+              <option value="">目的地2</option>
+              {pts.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex gap-2">
+            {DIST_MODES.map((m) => (
+              <button
+                key={m.key}
+                onClick={() => setMode(m.key)}
+                className={`flex-1 rounded-md px-2 py-1.5 text-xs font-bold ${
+                  mode === m.key ? "bg-brand text-white" : "border border-line bg-white text-gray-500"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {!from || !to ? (
+            <p className="py-2 text-center text-xs text-gray-400">2つの目的地を選んでください</p>
+          ) : from.id === to.id ? (
+            <p className="py-2 text-center text-xs text-gray-400">別々の目的地を選んでください</p>
+          ) : loading ? (
+            <p className="py-2 text-center text-xs text-gray-400">計算中…</p>
+          ) : result ? (
+            <div className="rounded-md bg-gray-50 p-3 text-center">
+              {result.ok ? (
+                <>
+                  <p className="text-2xl font-bold text-navy">{result.duration_text}</p>
+                  <p className="mt-0.5 text-sm text-gray-500">
+                    移動距離 {result.distance_text}
+                    <span className="ml-2 text-gray-400">（直線 {result.straight_km}km）</span>
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-xl font-bold text-navy">直線 {result.straight_km}km</p>
+                  <p className="mt-0.5 text-[11px] text-gray-400">
+                    経路の移動時間は下のボタンから確認できます
+                  </p>
+                </>
+              )}
+              {dirUrl && (
+                <a
+                  href={dirUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline"
+                >
+                  <ExternalLink className="size-3.5" />
+                  Googleマップで経路を見る
+                </a>
+              )}
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
   );
 }
 
