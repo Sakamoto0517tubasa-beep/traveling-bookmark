@@ -48,6 +48,7 @@ import {
 } from "@/lib/db";
 import type { Trip, Spot, Expense, DayPlan, ScheduleItem, LinkItem, TripPackingItem } from "@/lib/types";
 import type { DistanceResult } from "@/app/api/distance/route";
+import type { PlaceResult } from "@/app/api/search-place/route";
 import { CATEGORY_META } from "@/lib/types";
 import { toYen, formatYen, formatLocal } from "@/lib/currency";
 import { countryCodeFromAddress, flagUrl } from "@/lib/countries";
@@ -370,20 +371,151 @@ const DIST_MODES: { key: string; label: string }[] = [
   { key: "transit", label: "🚆 電車・バス" },
   { key: "walking", label: "🚶 徒歩" },
 ];
-const CURRENT = "__current__";
+
+// 出発地/目的地の指定（現在地 or 具体的な場所）
+type LocTarget =
+  | { kind: "current" }
+  | { kind: "place"; lat: number; lng: number; name: string }
+  | null;
+
+// 場所ピッカー：登録スポット・現在地・Google検索から選べる
+function LocationPicker({
+  value,
+  onChange,
+  spots,
+  placeholder,
+}: {
+  value: LocTarget;
+  onChange: (t: LocTarget) => void;
+  spots: Spot[];
+  placeholder: string;
+}) {
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const [results, setResults] = useState<PlaceResult[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  // 選択内容を入力欄に反映
+  useEffect(() => {
+    if (value?.kind === "current") setQ("現在地");
+    else if (value?.kind === "place") setQ(value.name);
+  }, [value]);
+
+  // 入力に応じてGoogle検索（デバウンス）
+  useEffect(() => {
+    const term = q.trim();
+    if (!open || term.length < 2 || term === "現在地") {
+      setResults([]);
+      return;
+    }
+    let active = true;
+    setSearching(true);
+    const t = setTimeout(() => {
+      fetch(`/api/search-place?q=${encodeURIComponent(term)}`)
+        .then((r) => r.json())
+        .then((d: PlaceResult[]) => {
+          if (active) setResults(d);
+        })
+        .catch(() => {
+          if (active) setResults([]);
+        })
+        .finally(() => {
+          if (active) setSearching(false);
+        });
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
+  }, [q, open]);
+
+  const term = q.trim();
+  const filteredSpots = spots.filter(
+    (s) => s.lat != null && s.lng != null && (term === "現在地" || !term || s.name.includes(term)),
+  );
+
+  function pick(t: LocTarget) {
+    onChange(t);
+    setOpen(false);
+  }
+
+  const itemCls = "block w-full px-3 py-2 text-left text-sm hover:bg-gray-50";
+
+  return (
+    <div className="relative">
+      <input
+        value={q}
+        onChange={(e) => {
+          setQ(e.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        placeholder={placeholder}
+        className="w-full rounded-md border border-line bg-gray-50 px-3 py-2 text-sm outline-none focus:border-brand"
+      />
+      {open && (
+        <>
+          <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} />
+          <div className="absolute z-30 mt-1 max-h-72 w-full overflow-auto rounded-md border border-line bg-white shadow-lg">
+            <button onClick={() => pick({ kind: "current" })} className={`${itemCls} font-bold text-brand`}>
+              📍 現在地
+            </button>
+            {filteredSpots.length > 0 && (
+              <p className="border-t border-line bg-gray-50 px-3 py-1 text-[10px] font-bold text-gray-400">
+                登録スポット
+              </p>
+            )}
+            {filteredSpots.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => pick({ kind: "place", lat: s.lat!, lng: s.lng!, name: s.name })}
+                className={itemCls}
+              >
+                {s.name}
+              </button>
+            ))}
+            {term.length >= 2 && term !== "現在地" && (
+              <>
+                <p className="border-t border-line bg-gray-50 px-3 py-1 text-[10px] font-bold text-gray-400">
+                  検索結果
+                </p>
+                {searching ? (
+                  <p className="px-3 py-2 text-xs text-gray-400">検索中…</p>
+                ) : results.length === 0 ? (
+                  <p className="px-3 py-2 text-xs text-gray-400">見つかりませんでした</p>
+                ) : (
+                  results.map((r) => (
+                    <button
+                      key={r.place_id}
+                      onClick={() => pick({ kind: "place", lat: r.lat, lng: r.lng, name: r.name })}
+                      className={itemCls}
+                    >
+                      <span className="font-bold text-gray-800">{r.name}</span>
+                      {r.address && <span className="block truncate text-[11px] text-gray-400">{r.address}</span>}
+                    </button>
+                  ))
+                )}
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 function DistanceTool({ spots }: { spots: Spot[] }) {
   const pts = spots.filter((s) => s.lat != null && s.lng != null);
   const [open, setOpen] = useState(false);
-  const [fromId, setFromId] = useState(CURRENT);
-  const [toId, setToId] = useState("");
+  const [fromT, setFromT] = useState<LocTarget>({ kind: "current" });
+  const [toT, setToT] = useState<LocTarget>(null);
   const [mode, setMode] = useState("driving");
   const [result, setResult] = useState<DistanceResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [currentPos, setCurrentPos] = useState<{ lat: number; lng: number } | null>(null);
   const [geoStatus, setGeoStatus] = useState<"idle" | "loading" | "error">("idle");
 
-  const needCurrent = fromId === CURRENT || toId === CURRENT;
+  const needCurrent = fromT?.kind === "current" || toT?.kind === "current";
 
   // 現在地の取得（必要なときだけ）
   useEffect(() => {
@@ -403,17 +535,15 @@ function DistanceTool({ spots }: { spots: Spot[] }) {
     );
   }, [needCurrent, currentPos, geoStatus]);
 
-  function coordOf(value: string): { lat: number; lng: number; name: string } | null {
-    if (value === CURRENT) {
-      return currentPos ? { ...currentPos, name: "現在地" } : null;
-    }
-    const s = pts.find((p) => p.id === value);
-    return s && s.lat != null && s.lng != null ? { lat: s.lat, lng: s.lng, name: s.name } : null;
+  function coordOf(t: LocTarget): { lat: number; lng: number; name: string } | null {
+    if (!t) return null;
+    if (t.kind === "current") return currentPos ? { ...currentPos, name: "現在地" } : null;
+    return { lat: t.lat, lng: t.lng, name: t.name };
   }
 
-  const o = coordOf(fromId);
-  const d = coordOf(toId);
-  const sameSel = !!fromId && fromId === toId;
+  const o = coordOf(fromT);
+  const d = coordOf(toT);
+  const sameSel = !!o && !!d && o.lat === d.lat && o.lng === d.lng;
 
   useEffect(() => {
     if (!o || !d || sameSel) {
@@ -438,21 +568,12 @@ function DistanceTool({ spots }: { spots: Spot[] }) {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fromId, toId, mode, currentPos]);
-
-  if (pts.length < 1) return null;
+  }, [o?.lat, o?.lng, d?.lat, d?.lng, mode]);
 
   const dirUrl =
     o && d
       ? `https://www.google.com/maps/dir/?api=1&origin=${o.lat},${o.lng}&destination=${d.lat},${d.lng}&travelmode=${mode}`
       : null;
-
-  const sel = "w-full rounded-md border border-line bg-gray-50 px-2 py-2 text-sm outline-none focus:border-brand";
-  const spotOptions = pts.map((s) => (
-    <option key={s.id} value={s.id}>
-      {s.name}
-    </option>
-  ));
 
   return (
     <div className="border-b border-line bg-white px-4 py-3">
@@ -468,22 +589,12 @@ function DistanceTool({ spots }: { spots: Spot[] }) {
       </button>
 
       {open && (
-        <div className="mt-3 space-y-3">
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-            <select value={fromId} onChange={(e) => setFromId(e.target.value)} className={sel}>
-              <option value="">出発地</option>
-              <option value={CURRENT}>📍 現在地</option>
-              {spotOptions}
-            </select>
-            <span className="text-gray-400">→</span>
-            <select value={toId} onChange={(e) => setToId(e.target.value)} className={sel}>
-              <option value="">目的地</option>
-              <option value={CURRENT}>📍 現在地</option>
-              {spotOptions}
-            </select>
-          </div>
+        <div className="mt-3 space-y-2.5">
+          <LocationPicker value={fromT} onChange={setFromT} spots={pts} placeholder="出発地（検索もできます）" />
+          <div className="text-center text-xs text-gray-300">↓</div>
+          <LocationPicker value={toT} onChange={setToT} spots={pts} placeholder="目的地（検索もできます）" />
 
-          <div className="flex gap-2">
+          <div className="flex gap-2 pt-1">
             {DIST_MODES.map((m) => (
               <button
                 key={m.key}
